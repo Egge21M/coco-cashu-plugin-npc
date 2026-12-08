@@ -82,7 +82,7 @@ function parseMintOutputs(body: unknown): MintOutput[] {
 }
 
 function createTestMintFetch(): typeof fetch {
-  const keyset = createNewMintKeys(6, new Uint8Array(32).fill(9));
+  const keyset = createNewMintKeys(7, new Uint8Array(32).fill(9));
   const keys = Object.fromEntries(
     Object.entries(keyset.pubKeys).map(([amount, key]) => [
       amount,
@@ -111,6 +111,7 @@ function createTestMintFetch(): typeof fetch {
               },
             ],
           },
+          29: { max_batch_size: 2, methods: ["bolt11"] },
         },
       });
     }
@@ -154,7 +155,10 @@ function createTestMintFetch(): typeof fetch {
       });
     }
 
-    if (method === "POST" && url.pathname === "/v1/mint/bolt11") {
+    if (
+      method === "POST" &&
+      ["/v1/mint/bolt11", "/v1/mint/bolt11/batch"].includes(url.pathname)
+    ) {
       const body: unknown = request
         ? await request.json()
         : JSON.parse(String(init?.body));
@@ -307,6 +311,46 @@ describe("Coco plugin integration", () => {
         quoteRequests: 1,
       });
       expect(await sinceStore.get()).toBe(1_000);
+    } finally {
+      await manager.dispose();
+    }
+  });
+
+  it("advances the cursor past an NPC quote redeemed in a finalized batch", async () => {
+    const { account, manager, sinceStore } = await createIntegrationContext();
+    const quoteIds = [QUOTE_ID, "another-paid-quote"];
+
+    try {
+      await manager.mint.addMint(MINT_URL, { trusted: true });
+      for (const quoteId of quoteIds) {
+        await manager.quotes.mint.import({
+          mintUrl: MINT_URL,
+          method: "bolt11",
+          quote: {
+            quote: quoteId,
+            request: "lnbc-test",
+            amount: Amount.from(32),
+            expiry: 2_000,
+            state: "PAID",
+            unit: "sat",
+          },
+        });
+      }
+      const batch = await manager.ops.mint.batch.execute({
+        mintUrl: MINT_URL,
+        method: "bolt11",
+        members: quoteIds.map((quoteId) => ({ quoteId })),
+      });
+      expect(batch.state).toBe("finalized");
+
+      await account.sync();
+
+      expect(await sinceStore.get()).toBe(1_000);
+      const standaloneOperations = await manager.ops.mint.listByQuote({
+        mintUrl: MINT_URL,
+        quoteId: QUOTE_ID,
+      });
+      expect(standaloneOperations).toEqual([]);
     } finally {
       await manager.dispose();
     }

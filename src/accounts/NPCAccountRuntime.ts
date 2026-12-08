@@ -503,12 +503,28 @@ export class NPCAccountRuntime {
               request: quote.request ?? "",
             };
 
-            const quoteRef = { mintUrl, method: "bolt11", quoteId: quote.quoteId } as const;
+            const quoteRef = {
+              mintUrl,
+              method: "bolt11",
+              quoteId: quote.quoteId,
+            } as const;
             const operations = (await ctx.ops.mint.listByQuote(quoteRef)).filter(
               (operation) => operation.method === quoteRef.method,
             );
-            const existing = operations.find((operation) => operation.state !== "init");
+            const standalone = operations.find(
+              (operation) => operation.state !== "init",
+            );
+            const batch = standalone
+              ? undefined
+              : (await ctx.ops.mint.batch.listByQuote(quoteRef)).find(
+                  (operation) =>
+                    operation.method === quoteRef.method && operation.state !== "failed",
+                );
+            if (batch?.state === "executing") {
+              throw new Error(`Mint quote is awaiting the outcome of batch ${batch.id}`);
+            }
 
+            const existing = standalone ?? batch;
             if (existing) {
               results.push({
                 mintUrl,

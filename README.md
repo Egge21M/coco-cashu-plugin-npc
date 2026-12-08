@@ -204,6 +204,8 @@ Important behaviors:
   Disposing the Coco session shuts down all accounts
 - already-tracked quotes are skipped safely on retry. A legacy `init` operation
   holds the cursor until Coco recovery removes it and the account sync retries
+- a finalized Coco batch counts as redemption. An executing batch holds the
+  cursor, and a failed batch leaves the quote eligible for standalone redemption
 - `since` only advances to a safe watermark before the first unresolved failure
 
 ## Public Exports

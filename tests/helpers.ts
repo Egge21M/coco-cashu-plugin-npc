@@ -1,7 +1,11 @@
+import type { BatchMintOperation } from "@cashu/coco-core";
+
 import type { NPCAccountRuntime } from "../src/accounts/NPCAccountRuntime";
 import { NPCPlugin } from "../src/plugins/NPCPlugin";
 import { MemorySinceStore } from "../src/sync/sinceStore";
 import type { Signer } from "../src/types";
+
+type MockBatchOperation = Pick<BatchMintOperation, "id" | "method" | "state">;
 
 /**
  * Creates a mock signer for testing
@@ -30,6 +34,9 @@ export function createMockContext() {
     },
     ops: {
       mint: {
+        batch: {
+          listByQuote: async (): Promise<MockBatchOperation[]> => [],
+        },
         listByQuote: async () => [],
         prepare: async ({ quote, amount }: { quote: { quoteId: string }; amount: unknown }) => {
           calls.prepareMintOperation.push({ quoteId: quote.quoteId, amount });

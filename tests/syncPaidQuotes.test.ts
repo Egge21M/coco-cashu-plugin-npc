@@ -2,7 +2,9 @@ import { describe, it, expect } from "bun:test";
 
 import { NPCPlugin } from "../src/plugins/NPCPlugin";
 import {
+  createMockContext,
   createMockSigner,
+  createReadyAccount,
   getAccountRuntime,
   makeQuotes,
 } from "./helpers";
@@ -21,18 +23,11 @@ function createContext(calls: {
     },
     ops: {
       mint: {
+        ...createMockContext().ctx.ops.mint,
         listByQuote: async ({ quoteId }: { quoteId: string }) => {
           calls.lookupQuote?.push(quoteId);
           return [];
         },
-        prepare: async ({ quote }: { quote: { quoteId: string } }) => ({
-          id: `op-${quote.quoteId}`,
-          state: "pending",
-        }),
-        execute: async (operationId: string) => ({
-          id: operationId,
-          state: "finalized",
-        }),
       },
     },
     quotes: {
@@ -52,6 +47,27 @@ function createContext(calls: {
 }
 
 describe("NPC account sync mapping", () => {
+  it("holds the cursor during batch execution and redeems the quote if the batch fails", async () => {
+    const { account, calls, ctx, runtime, sinceStore } = await createReadyAccount();
+    const quote = makeQuotes()[0]!;
+    let batchState: "executing" | "failed" = "executing";
+    ctx.ops.mint.batch.listByQuote = async () => [
+      { id: "batch", method: "bolt11", state: batchState },
+    ];
+    (runtime as unknown as { client: unknown }).client = {
+      getQuotesSince: async () => [quote],
+    };
+
+    await account.sync();
+    expect(await sinceStore.get()).toBe(0);
+    expect(calls.importQuote).toHaveLength(0);
+
+    batchState = "failed";
+    await account.sync();
+    expect(await sinceStore.get()).toBe(quote.paidAt);
+    expect(calls.executeMintOperation).toEqual([`op-${quote.quoteId}`]);
+  });
+
   it("groups quotes by mintUrl, imports through Coco, and updates since", async () => {
     const calls = {
       addMint: [] as string[],
@@ -304,19 +320,12 @@ describe("NPC account sync mapping", () => {
       },
       ops: {
         mint: {
+          ...createMockContext().ctx.ops.mint,
           listByQuote: async ({ quoteId }: { quoteId: string }) => {
             calls.lookupQuote.push(quoteId);
             const op = trackedQuotes.get(quoteId);
             return op ? [{ ...op, method: "bolt11" }] : [];
           },
-          prepare: async ({ quote }: { quote: { quoteId: string } }) => ({
-            id: `op-${quote.quoteId}`,
-            state: "pending",
-          }),
-          execute: async (operationId: string) => ({
-            id: operationId,
-            state: "finalized",
-          }),
         },
       },
       quotes: {
@@ -446,18 +455,11 @@ describe("NPC account sync mapping", () => {
       },
       ops: {
         mint: {
+          ...createMockContext().ctx.ops.mint,
           listByQuote: async ({ quoteId }: { quoteId: string }) => {
             const op = existingByQuote.get(quoteId);
             return op ? [{ ...op, method: "bolt11" }] : [];
           },
-          prepare: async ({ quote }: { quote: { quoteId: string } }) => ({
-            id: `op-${quote.quoteId}`,
-            state: "pending",
-          }),
-          execute: async (operationId: string) => ({
-            id: operationId,
-            state: "finalized",
-          }),
         },
       },
       quotes: {
