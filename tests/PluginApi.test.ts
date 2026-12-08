@@ -6,7 +6,6 @@ import { NPCPlugin } from "../src/plugins/NPCPlugin";
 import { MemorySinceStore } from "../src/sync/sinceStore";
 import {
   createMockContext,
-  createMockServices,
   createMockSigner,
   getAccountRuntime,
   stubTimeout,
@@ -36,11 +35,11 @@ describe("NPCPluginApi", () => {
 
   it("forces username payment requests through inband execution and submits the token", async () => {
     const plugin = new NPCPlugin();
-    const { services } = createMockServices();
+    const { ctx } = createMockContext();
     const prepareRequests: unknown[] = [];
     const submittedTokens: string[] = [];
 
-    services.paymentRequestService = {
+    ctx.paymentRequests = {
       parse: async () => ({
         paymentRequest: {},
         payableMints: ["https://mint.a"],
@@ -61,11 +60,6 @@ describe("NPCPluginApi", () => {
           request: tx.request,
         };
       },
-    };
-
-    const ctx = {
-      services,
-      registerExtension: () => {},
     };
 
     plugin.onInit(ctx as unknown as Parameters<typeof plugin.onInit>[0]);
@@ -103,11 +97,11 @@ describe("NPCPluginApi", () => {
 
   it("does not execute username payment requests when no payable mint exists", async () => {
     const plugin = new NPCPlugin();
-    const { services } = createMockServices();
+    const { ctx } = createMockContext();
     let prepared = false;
     let executed = false;
 
-    services.paymentRequestService = {
+    ctx.paymentRequests = {
       parse: async () => ({
         paymentRequest: {},
         payableMints: [],
@@ -123,11 +117,6 @@ describe("NPCPluginApi", () => {
         executed = true;
         return {};
       },
-    };
-
-    const ctx = {
-      services,
-      registerExtension: () => {},
     };
 
     plugin.onInit(ctx as unknown as Parameters<typeof plugin.onInit>[0]);
@@ -155,10 +144,10 @@ describe("NPCPluginApi", () => {
     const sinceStore = new MemorySinceStore(0);
     const plugin = new NPCPlugin();
 
-    const { calls, services } = createMockServices();
+    const { calls, ctx: mockContext } = createMockContext();
     let extension: NPCPluginApi | undefined;
     const ctx = {
-      services,
+      ...mockContext,
       registerExtension: (name: string, api: unknown) => {
         expect(name).toBe("npc");
         extension = api as NPCPluginApi;
@@ -191,7 +180,7 @@ describe("NPCPluginApi", () => {
 
     await account?.sync();
 
-    expect(calls.addMintByUrl).toEqual(["https://mint.a"]);
+    expect(calls.addMint).toEqual(["https://mint.a"]);
     expect(calls.importQuote.length).toBe(1);
     expect(await sinceStore.get()).toBe(10);
   });
@@ -199,10 +188,10 @@ describe("NPCPluginApi", () => {
   it("waits for plugin readiness before running account sync", async () => {
     const plugin = new NPCPlugin();
 
-    const { services } = createMockServices();
+    const { ctx: mockContext } = createMockContext();
     let extension: NPCPluginApi | undefined;
     const ctx = {
-      services,
+      ...mockContext,
       registerExtension: (_name: string, api: unknown) => {
         extension = api as NPCPluginApi;
       },

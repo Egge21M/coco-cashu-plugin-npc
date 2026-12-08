@@ -2,7 +2,7 @@
 
 `coco-cashu-plugin-npc` integrates one or more NPubCash accounts with
 `@cashu/coco-core`. It syncs paid quotes from NPC servers, imports them as
-coco mint quotes, and redeems them through the host's mint operation service.
+coco mint quotes, and redeems them through the host's mint operations API.
 
 - Polls NPC for paid quotes since a per-account persisted timestamp
 - Optionally listens for realtime websocket updates per account
@@ -25,6 +25,25 @@ bun add @cashu/coco-core@^2.0.0 typescript
 This package uses `npubcash-sdk` internally for NPC API access and JWT auth.
 
 Upgrading from v2? See [Migrating To v3](docs/migrating-to-v3.md).
+
+### Coco v3 nightlies
+
+Plugin 3.x supports stable Coco Core 2.x. The plugin 4.x prerelease targets
+the plugin context introduced in [Coco PR #681](https://github.com/cashubtc/coco/pull/681).
+Once a compatible core nightly is published, install the exact peer declared
+by the matching plugin nightly. Resolve the plugin tag once so both versions
+stay paired if npm tags move during installation.
+
+```bash
+plugin_version=$(npm view coco-cashu-plugin-npc@nightly version)
+core_version=$(npm view "coco-cashu-plugin-npc@$plugin_version" 'peerDependencies.@cashu/coco-core')
+bun add --exact "coco-cashu-plugin-npc@$plugin_version" "@cashu/coco-core@$core_version"
+```
+
+The publish workflow checks the current core nightly hourly and on plugin
+`master` pushes. It publishes a 4.x prerelease under `nightly` after the
+typecheck, real-manager integration tests, and package build pass. It skips a
+plugin commit and core version already published together.
 
 ## Quick Start
 
@@ -187,9 +206,10 @@ Important behaviors:
 - `syncAll()` runs accounts concurrently
 - interval polling rearms after the current account sync finishes
 - websocket failures are cleaned up before reconnect attempts are scheduled
-- manager `pauseSubscriptions()` / `resumeSubscriptions()` lifecycle events pause
-  and resume NPC websocket subscriptions for running accounts
-- already-tracked quotes are skipped safely on retry
+- account `stop()` closes its websocket and stops polling. Use `start()` to resume.
+  Disposing the Coco session shuts down all accounts
+- already-tracked quotes are skipped safely on retry. A legacy `init` operation
+  holds the cursor until Coco recovery removes it and the account sync retries
 - `since` only advances to a safe watermark before the first unresolved failure
 
 ## Public Exports
@@ -205,9 +225,12 @@ export * from "./PluginApi";
 
 ## Development
 
-Useful commands:
+While the new plugin API is awaiting release, build the pinned Coco PR locally
+before installing dependencies. CI uses the same commit for its preview tarball.
 
 ```bash
+bun run build:core-preview
+bun install --frozen-lockfile
 bun run typecheck
 bun test
 bun run build

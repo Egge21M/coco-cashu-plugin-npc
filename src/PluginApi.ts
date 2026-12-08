@@ -1,10 +1,8 @@
 import { getEncodedToken } from "@cashu/coco-core";
+import type { PluginContext } from "@cashu/coco-core/plugin";
 import { PaymentRequiredError } from "npubcash-sdk";
 
-import type {
-  NPCAccountRuntime,
-  NPCPluginContext,
-} from "./accounts/NPCAccountRuntime";
+import type { NPCAccountRuntime } from "./accounts/NPCAccountRuntime";
 import type { NPCPlugin } from "./plugins/NPCPlugin";
 import type {
   AddNPCAccountOptions,
@@ -59,19 +57,15 @@ export class NPCPluginApi {
 export class NPCAccountApi {
   readonly id: string;
 
-  private readonly getPrService: () => NPCPluginContext["services"][
-    "paymentRequestService"
-  ];
+  private readonly getPaymentRequests: () => PluginContext["paymentRequests"];
   private readonly runtime: NPCAccountRuntime;
 
   constructor(
-    getPrService: () => NPCPluginContext["services"][
-      "paymentRequestService"
-    ],
+    getPaymentRequests: () => PluginContext["paymentRequests"],
     runtime: NPCAccountRuntime,
   ) {
     this.id = runtime.id;
-    this.getPrService = getPrService;
+    this.getPaymentRequests = getPaymentRequests;
     this.runtime = runtime;
   }
 
@@ -98,8 +92,8 @@ export class NPCAccountApi {
       }
       const creq = e.paymentRequest.toEncodedRequest();
       if (attemptPayment) {
-        const prService = this.getPrService();
-        const cocoReq = await prService.parse(creq);
+        const paymentRequests = this.getPaymentRequests();
+        const cocoReq = await paymentRequests.parse(creq);
         const mintUrl = cocoReq.payableMints[0];
         if (!mintUrl) {
           return { success: false, pr: e.paymentRequest };
@@ -108,8 +102,8 @@ export class NPCAccountApi {
           ...cocoReq,
           transport: { type: "inband" as const },
         };
-        const tx = await prService.prepare(inbandReq, { mintUrl });
-        const result = await prService.execute(tx);
+        const tx = await paymentRequests.prepare(inbandReq, { mintUrl });
+        const result = await paymentRequests.execute(tx);
         if (result.type !== "inband") {
           throw new Error("Expected inband payment request execution result");
         }

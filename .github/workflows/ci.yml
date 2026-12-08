@@ -14,10 +14,26 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.2.18
+          bun-version: 1.3.11
+
+      - name: Build Coco plugin API preview
+        run: bun run build:core-preview
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Typecheck
+        run: bun run typecheck
+
       - name: Run tests
         run: bun test
+
+      - name: Build plugin tarball for upstream integration
+        run: |
+          bun run build
+          npm pack
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npc-plugin-preview
+          path: coco-cashu-plugin-npc-*.tgz

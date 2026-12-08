@@ -16,16 +16,6 @@ import {
   isValidUrl,
 } from "../types";
 
-export const npcRequiredServices = [
-  "mintOperationService",
-  "mintService",
-  "quotes",
-  "paymentRequestService",
-  "eventBus",
-] as const;
-
-export type NPCPluginContext = PluginContext<typeof npcRequiredServices>;
-
 export type SyncTrigger = "manual" | "websocket" | "interval";
 
 type QuoteSyncStatus = "imported" | "skipped" | "failed";
@@ -79,9 +69,8 @@ export class NPCAccountRuntime {
   private isWebSocketConnected = false;
   private wsReconnectAttempts = 0;
   private wsReconnectTimer?: ReturnType<typeof setTimeout>;
-  private ctx?: NPCPluginContext;
+  private ctx?: PluginContext;
   private isShuttingDown = false;
-  private areSubscriptionsPaused = false;
   private readyWaiters: Array<() => void> = [];
 
   constructor(options: NPCAccountRuntimeOptions) {
@@ -111,7 +100,7 @@ export class NPCAccountRuntime {
       );
   }
 
-  attachContext(ctx: NPCPluginContext): void {
+  attachContext(ctx: PluginContext): void {
     this.ctx = ctx;
   }
 
@@ -200,27 +189,6 @@ export class NPCAccountRuntime {
     await this.requestSync(trigger);
   }
 
-  pauseSubscriptions(): void {
-    this.areSubscriptionsPaused = true;
-
-    if (this.wsReconnectTimer) {
-      clearTimeout(this.wsReconnectTimer);
-      this.wsReconnectTimer = undefined;
-    }
-
-    this.disposeWebSocketSubscription();
-  }
-
-  resumeSubscriptions(): void {
-    if (!this.areSubscriptionsPaused) return;
-
-    this.areSubscriptionsPaused = false;
-
-    if (this.useWebsocket) {
-      this.connectWebSocket();
-    }
-  }
-
   private teardown(): void {
     if (this.intervalTimer) {
       clearTimeout(this.intervalTimer);
@@ -277,7 +245,6 @@ export class NPCAccountRuntime {
   private connectWebSocket(): void {
     if (
       this.isShuttingDown ||
-      this.areSubscriptionsPaused ||
       !this.isReady ||
       !this.isStarted ||
       this.unsubscribe
@@ -319,7 +286,6 @@ export class NPCAccountRuntime {
   private scheduleWebSocketReconnect(): void {
     if (
       this.isShuttingDown ||
-      this.areSubscriptionsPaused ||
       !this.isStarted ||
       this.wsReconnectTimer
     ) {
@@ -393,12 +359,7 @@ export class NPCAccountRuntime {
       try {
         do {
           this.hasPendingUpdate = false;
-          await this.syncPaidQuotesOnce({
-            mintOperationService: ctx.services.mintOperationService,
-            mintService: ctx.services.mintService,
-            quoteApi: ctx.services.quotes,
-            trigger,
-          });
+          await this.syncPaidQuotesOnce(ctx, trigger);
         } while (this.hasPendingUpdate && !this.isShuttingDown);
       } catch (err) {
         this.logger?.error?.(
@@ -418,13 +379,10 @@ export class NPCAccountRuntime {
     })();
   }
 
-  private async syncPaidQuotesOnce(options: {
-    mintOperationService: NPCPluginContext["services"]["mintOperationService"];
-    mintService: NPCPluginContext["services"]["mintService"];
-    quoteApi: NPCPluginContext["services"]["quotes"];
-    trigger: SyncTrigger;
-  }): Promise<void> {
-    const { mintOperationService, mintService, quoteApi, trigger } = options;
+  private async syncPaidQuotesOnce(
+    ctx: PluginContext,
+    trigger: SyncTrigger,
+  ): Promise<void> {
     const since = await this.sinceStore.get();
 
     this.logger?.debug?.(
@@ -512,7 +470,7 @@ export class NPCAccountRuntime {
         const results: QuoteSyncResult[] = [];
 
         try {
-          await mintService.addMintByUrl(mintUrl, { trusted: true });
+          await ctx.mint.addMint(mintUrl, { trusted: true });
         } catch (err) {
           this.logger?.error?.(
             formatLogMessage("Failed to add trusted mint for quotes", {
@@ -545,13 +503,13 @@ export class NPCAccountRuntime {
               request: quote.request ?? "",
             };
 
-            const existing = await mintOperationService.getOperationByQuote(
-              mintUrl,
-              "bolt11",
-              transformedQuote.quote,
+            const quoteRef = { mintUrl, method: "bolt11", quoteId: quote.quoteId } as const;
+            const operations = (await ctx.ops.mint.listByQuote(quoteRef)).filter(
+              (operation) => operation.method === quoteRef.method,
             );
+            const existing = operations.find((operation) => operation.state !== "init");
 
-            if (existing && existing.state !== "init") {
+            if (existing) {
               results.push({
                 mintUrl,
                 quoteId: transformedQuote.quoteId,
@@ -570,23 +528,21 @@ export class NPCAccountRuntime {
               continue;
             }
 
-            await quoteApi.mint.import({
+            if (operations.length > 0) {
+              // Coco removes legacy init operations during recovery. Retry after cleanup.
+              throw new Error("Mint quote is awaiting Coco recovery of an init operation");
+            }
+
+            await ctx.quotes.mint.import({
               mintUrl,
               method: "bolt11",
               quote: transformedQuote,
             });
-            const operation =
-              existing?.state === "init"
-                ? await this.prepareExistingMintOperation(existing.id)
-                : await mintOperationService.prepare(
-                    {
-                      mintUrl,
-                      method: "bolt11",
-                      quoteId: transformedQuote.quote,
-                    },
-                    transformedQuote.amount,
-                  );
-            await mintOperationService.execute(operation.id);
+            const operation = await ctx.ops.mint.prepare({
+              quote: quoteRef,
+              amount: transformedQuote.amount,
+            });
+            await ctx.ops.mint.execute(operation.id);
             results.push({
               mintUrl,
               quoteId: transformedQuote.quoteId,
@@ -680,21 +636,5 @@ export class NPCAccountRuntime {
         }),
       );
     }
-  }
-
-  private async prepareExistingMintOperation(
-    operationId: string,
-  ): Promise<{ id: string }> {
-    const service = this.ctx?.services.mintOperationService as unknown as {
-      prepareInitOperation?: (operationId: string) => Promise<{ id: string }>;
-    };
-
-    if (typeof service.prepareInitOperation !== "function") {
-      throw new Error(
-        "Mint operation service cannot prepare existing init operations with this @cashu/coco-core version",
-      );
-    }
-
-    return service.prepareInitOperation(operationId);
   }
 }

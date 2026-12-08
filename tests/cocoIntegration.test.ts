@@ -279,7 +279,7 @@ async function createIntegrationContext(
   return { account, manager, npcRequests, sinceStore };
 }
 
-describe("Coco v2 integration", () => {
+describe("Coco plugin integration", () => {
   it("imports and redeems an NPC quote through a real Coco manager", async () => {
     const { account, manager, npcRequests, sinceStore } =
       await createIntegrationContext();
@@ -287,7 +287,7 @@ describe("Coco v2 integration", () => {
     try {
       await account.sync();
 
-      const quote = await manager.quotes.mint.get({
+      const quote = await manager.quotes.mint.refresh({
         mintUrl: MINT_URL,
         quoteId: QUOTE_ID,
       });
@@ -297,7 +297,7 @@ describe("Coco v2 integration", () => {
       });
       const balances = await manager.wallet.balances.byMint();
 
-      expect(quote?.state).toBe("ISSUED");
+      expect(quote.amountIssued.toNumberUnsafe()).toBe(32);
       expect(operations.map((operation) => operation.state)).toEqual([
         "finalized",
       ]);
@@ -312,7 +312,7 @@ describe("Coco v2 integration", () => {
     }
   });
 
-  it("redeems a quote that already has an init mint operation", async () => {
+  it("redeems a quote after Coco recovers its legacy init operation", async () => {
     const repo = new MemoryRepositories();
     const existingOperation: InitMintOperation<"bolt11"> = {
       id: "existing-init-operation",
@@ -333,9 +333,12 @@ describe("Coco v2 integration", () => {
       await repo.mintOperationRepository.create(existingOperation);
       await account.sync();
 
-      const operation = await manager.ops.mint.get(existingOperation.id);
+      expect(await sinceStore.get()).toBe(0);
+      await manager.ops.mint.recovery.run();
+      await account.sync();
 
-      expect(operation?.state).toBe("finalized");
+      const operations = await manager.ops.mint.listByQuote({ mintUrl: MINT_URL, quoteId: QUOTE_ID });
+      expect(operations.map((op) => op.state)).toEqual(["finalized"]);
       expect(await sinceStore.get()).toBe(1_000);
     } finally {
       await manager.dispose();
