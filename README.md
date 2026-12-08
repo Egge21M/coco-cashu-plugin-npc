@@ -29,21 +29,15 @@ Upgrading from v2? See [Migrating To v3](docs/migrating-to-v3.md).
 ### Coco v3 nightlies
 
 Plugin 3.x supports stable Coco Core 2.x. The plugin 4.x prerelease targets
-the plugin context introduced in [Coco PR #681](https://github.com/cashubtc/coco/pull/681).
-Once a compatible core nightly is published, install the exact peer declared
-by the matching plugin nightly. Resolve the plugin tag once so both versions
-stay paired if npm tags move during installation.
+the plugin API introduced in [Coco PR #681](https://github.com/cashubtc/coco/pull/681).
+Each 4.x prerelease declares the exact core nightly it was tested with.
+Once the plugin nightly is on 4.x, install the matching pair:
 
 ```bash
 plugin_version=$(npm view coco-cashu-plugin-npc@nightly version)
 core_version=$(npm view "coco-cashu-plugin-npc@$plugin_version" 'peerDependencies.@cashu/coco-core')
 bun add --exact "coco-cashu-plugin-npc@$plugin_version" "@cashu/coco-core@$core_version"
 ```
-
-The publish workflow checks the current core nightly hourly and on plugin
-`master` pushes. It publishes a 4.x prerelease under `nightly` after the
-typecheck, real-manager integration tests, and package build pass. It skips a
-plugin commit and core version already published together.
 
 ## Quick Start
 
@@ -225,11 +219,7 @@ export * from "./PluginApi";
 
 ## Development
 
-While the new plugin API is awaiting release, build the pinned Coco PR locally
-before installing dependencies. CI uses the same commit for its preview tarball.
-
 ```bash
-bun run build:core-preview
 bun install --frozen-lockfile
 bun run typecheck
 bun test
