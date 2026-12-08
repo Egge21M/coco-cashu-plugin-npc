@@ -2,7 +2,7 @@
 
 `coco-cashu-plugin-npc` integrates one or more NPubCash accounts with
 `@cashu/coco-core`. It syncs paid quotes from NPC servers, imports them as
-coco mint quotes, and redeems them through the host's mint operation service.
+coco mint quotes, and redeems them through the host's mint operations API.
 
 - Polls NPC for paid quotes since a per-account persisted timestamp
 - Optionally listens for realtime websocket updates per account
@@ -25,6 +25,19 @@ bun add @cashu/coco-core@^2.0.0 typescript
 This package uses `npubcash-sdk` internally for NPC API access and JWT auth.
 
 Upgrading from v2? See [Migrating To v3](docs/migrating-to-v3.md).
+
+### Coco v3 nightlies
+
+Plugin 3.x supports stable Coco Core 2.x. The plugin 4.x prerelease targets
+the plugin API introduced in [Coco PR #681](https://github.com/cashubtc/coco/pull/681).
+Each 4.x prerelease declares the exact core nightly it was tested with.
+Once the plugin nightly is on 4.x, install the matching pair:
+
+```bash
+plugin_version=$(npm view coco-cashu-plugin-npc@nightly version)
+core_version=$(npm view "coco-cashu-plugin-npc@$plugin_version" 'peerDependencies.@cashu/coco-core')
+bun add --exact "coco-cashu-plugin-npc@$plugin_version" "@cashu/coco-core@$core_version"
+```
 
 ## Quick Start
 
@@ -187,9 +200,12 @@ Important behaviors:
 - `syncAll()` runs accounts concurrently
 - interval polling rearms after the current account sync finishes
 - websocket failures are cleaned up before reconnect attempts are scheduled
-- manager `pauseSubscriptions()` / `resumeSubscriptions()` lifecycle events pause
-  and resume NPC websocket subscriptions for running accounts
-- already-tracked quotes are skipped safely on retry
+- account `stop()` closes its websocket and stops polling. Use `start()` to resume.
+  Disposing the Coco session shuts down all accounts
+- already-tracked quotes are skipped safely on retry. A legacy `init` operation
+  holds the cursor until Coco recovery removes it and the account sync retries
+- a finalized Coco batch counts as redemption. An executing batch holds the
+  cursor, and a failed batch leaves the quote eligible for standalone redemption
 - `since` only advances to a safe watermark before the first unresolved failure
 
 ## Public Exports
@@ -205,9 +221,8 @@ export * from "./PluginApi";
 
 ## Development
 
-Useful commands:
-
 ```bash
+bun install --frozen-lockfile
 bun run typecheck
 bun test
 bun run build

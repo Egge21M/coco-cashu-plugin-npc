@@ -12,7 +12,7 @@ on:
       base-version:
         description: Base semver version for the RC prerelease.
         required: true
-        default: "3.0.0"
+        default: "4.0.0"
       dist-tag:
         description: npm dist-tag to publish under.
         required: true
@@ -29,7 +29,7 @@ concurrency:
 env:
   BUN_VERSION: 1.2.18
   NODE_VERSION: 24
-  RC_BASE_VERSION: ${{ github.event.inputs['base-version'] || '3.0.0' }}
+  RC_BASE_VERSION: ${{ github.event.inputs['base-version'] || '4.0.0' }}
   NPM_DIST_TAG: ${{ github.event.inputs['dist-tag'] || 'nightly' }}
 
 jobs:

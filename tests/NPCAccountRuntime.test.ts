@@ -27,7 +27,7 @@ describe("NPCAccountRuntime (manual)", () => {
 
     await account.sync();
 
-    expect(calls.addMintByUrl).toEqual(["https://mint.a"]);
+    expect(calls.addMint).toEqual(["https://mint.a"]);
     expect(calls.importQuote.length).toBe(1);
     expect(await sinceStore.get()).toBe(10);
   });

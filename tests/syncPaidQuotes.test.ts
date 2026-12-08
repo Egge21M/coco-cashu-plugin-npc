@@ -2,67 +2,75 @@ import { describe, it, expect } from "bun:test";
 
 import { NPCPlugin } from "../src/plugins/NPCPlugin";
 import {
+  createMockContext,
   createMockSigner,
+  createReadyAccount,
   getAccountRuntime,
   makeQuotes,
 } from "./helpers";
 
 function createContext(calls: {
-  addMintByUrl?: string[];
+  addMint?: string[];
   importQuote?: { url: string; quote: unknown }[];
   lookupQuote?: string[];
   importAttempt?: string[];
 }) {
   return {
-    services: {
-      mintService: {
-        addMintByUrl: async (url: string) => {
-          calls.addMintByUrl?.push(url);
-        },
+    mint: {
+      addMint: async (url: string) => {
+        calls.addMint?.push(url);
       },
-      mintOperationService: {
-        getOperationByQuote: async (
-          _url: string,
-          _method: string,
-          quoteId: string,
-        ) => {
-          calls.lookupQuote?.push(quoteId);
-          return undefined;
-        },
-        prepare: async (quoteRef: { quoteId: string }) => ({
-          id: `op-${quoteRef.quoteId}`,
-          state: "pending",
-        }),
-        execute: async (operationId: string) => ({
-          id: operationId,
-          state: "finalized",
-        }),
-        prepareInitOperation: async (operationId: string) => ({
-          id: operationId,
-          state: "pending",
-        }),
-      },
-      quotes: {
-        mint: {
-          import: async (input: { mintUrl: string; quote: unknown }) => {
-            const { mintUrl, quote } = input;
-            calls.importAttempt?.push(
-              String((quote as { quoteId?: string }).quoteId),
-            );
-            calls.importQuote?.push({ url: mintUrl, quote });
-          },
-        },
-      },
-      paymentRequestService: {},
     },
+    ops: {
+      mint: {
+        ...createMockContext().ctx.ops.mint,
+        listByQuote: async ({ quoteId }: { quoteId: string }) => {
+          calls.lookupQuote?.push(quoteId);
+          return [];
+        },
+      },
+    },
+    quotes: {
+      mint: {
+        import: async (input: { mintUrl: string; quote: unknown }) => {
+          const { mintUrl, quote } = input;
+          calls.importAttempt?.push(
+            String((quote as { quoteId?: string }).quoteId),
+          );
+          calls.importQuote?.push({ url: mintUrl, quote });
+        },
+      },
+    },
+    paymentRequests: {},
     registerExtension: () => {},
   };
 }
 
 describe("NPC account sync mapping", () => {
-  it("groups quotes by mintUrl, forwards to services, and updates since", async () => {
+  it("holds the cursor during batch execution and redeems the quote if the batch fails", async () => {
+    const { account, calls, ctx, runtime, sinceStore } = await createReadyAccount();
+    const quote = makeQuotes()[0]!;
+    let batchState: "executing" | "failed" = "executing";
+    ctx.ops.mint.batch.listByQuote = async () => [
+      { id: "batch", method: "bolt11", state: batchState },
+    ];
+    (runtime as unknown as { client: unknown }).client = {
+      getQuotesSince: async () => [quote],
+    };
+
+    await account.sync();
+    expect(await sinceStore.get()).toBe(0);
+    expect(calls.importQuote).toHaveLength(0);
+
+    batchState = "failed";
+    await account.sync();
+    expect(await sinceStore.get()).toBe(quote.paidAt);
+    expect(calls.executeMintOperation).toEqual([`op-${quote.quoteId}`]);
+  });
+
+  it("groups quotes by mintUrl, imports through Coco, and updates since", async () => {
     const calls = {
-      addMintByUrl: [] as string[],
+      addMint: [] as string[],
       importQuote: [] as { url: string; quote: unknown }[],
       setSince: [] as number[],
     };
@@ -92,7 +100,7 @@ describe("NPC account sync mapping", () => {
 
     await account.sync();
 
-    expect(calls.addMintByUrl.sort()).toEqual([
+    expect(calls.addMint.sort()).toEqual([
       "https://mint.a",
       "https://mint.b",
     ]);
@@ -307,50 +315,40 @@ describe("NPC account sync mapping", () => {
     });
 
     const ctx = {
-      services: {
-        mintService: {
-          addMintByUrl: async () => {},
-        },
-        mintOperationService: {
-          getOperationByQuote: async (
-            _url: string,
-            _method: string,
-            quoteId: string,
-          ) => {
-            calls.lookupQuote.push(quoteId);
-            return trackedQuotes.get(quoteId);
-          },
-          prepare: async (quoteRef: { quoteId: string }) => ({
-            id: `op-${quoteRef.quoteId}`,
-            state: "pending",
-          }),
-          execute: async (operationId: string) => ({
-            id: operationId,
-            state: "finalized",
-          }),
-        },
-        quotes: {
-          mint: {
-            import: async (input: { mintUrl: string; quote: unknown }) => {
-              const { mintUrl, quote } = input;
-              const record = quote as Record<string, unknown>;
-              calls.importAttempt.push(String(record.quoteId));
-              if (record.quoteId === "q2") {
-                throw new Error("boom");
-              }
-              trackedQuotes.set(String(record.quoteId), {
-                id: `op-${String(record.quoteId)}`,
-                state: "finalized",
-              });
-              calls.importQuote.push({
-                url: mintUrl,
-                quote: record,
-              });
-            },
-          },
-        },
-        paymentRequestService: {},
+      mint: {
+        addMint: async () => {},
       },
+      ops: {
+        mint: {
+          ...createMockContext().ctx.ops.mint,
+          listByQuote: async ({ quoteId }: { quoteId: string }) => {
+            calls.lookupQuote.push(quoteId);
+            const op = trackedQuotes.get(quoteId);
+            return op ? [{ ...op, method: "bolt11" }] : [];
+          },
+        },
+      },
+      quotes: {
+        mint: {
+          import: async (input: { mintUrl: string; quote: unknown }) => {
+            const { mintUrl, quote } = input;
+            const record = quote as Record<string, unknown>;
+            calls.importAttempt.push(String(record.quoteId));
+            if (record.quoteId === "q2") {
+              throw new Error("boom");
+            }
+            trackedQuotes.set(String(record.quoteId), {
+              id: `op-${String(record.quoteId)}`,
+              state: "finalized",
+            });
+            calls.importQuote.push({
+              url: mintUrl,
+              quote: record,
+            });
+          },
+        },
+      },
+      paymentRequests: {},
       registerExtension: () => {},
     };
 
@@ -426,7 +424,7 @@ describe("NPC account sync mapping", () => {
     expect(calls.setSince).toEqual([110]);
   });
 
-  it("only reimports quotes with existing init operations", async () => {
+  it("waits for recovery of init operations before advancing since", async () => {
     const calls = {
       importAttempt: [] as string[],
       setSince: [] as number[],
@@ -452,41 +450,28 @@ describe("NPC account sync mapping", () => {
 
     const plugin = new NPCPlugin();
     const ctx = {
-      services: {
-        mintService: {
-          addMintByUrl: async () => {},
-        },
-        mintOperationService: {
-          getOperationByQuote: async (
-            _url: string,
-            _method: string,
-            quoteId: string,
-          ) =>
-            existingByQuote.get(quoteId),
-          prepare: async (quoteRef: { quoteId: string }) => ({
-            id: `op-${quoteRef.quoteId}`,
-            state: "pending",
-          }),
-          execute: async (operationId: string) => ({
-            id: operationId,
-            state: "finalized",
-          }),
-          prepareInitOperation: async (operationId: string) => ({
-            id: operationId,
-            state: "pending",
-          }),
-        },
-        quotes: {
-          mint: {
-            import: async (input: { quote: unknown }) => {
-              const { quote } = input;
-              const record = quote as Record<string, unknown>;
-              calls.importAttempt.push(String(record.quoteId));
-            },
+      mint: {
+        addMint: async () => {},
+      },
+      ops: {
+        mint: {
+          ...createMockContext().ctx.ops.mint,
+          listByQuote: async ({ quoteId }: { quoteId: string }) => {
+            const op = existingByQuote.get(quoteId);
+            return op ? [{ ...op, method: "bolt11" }] : [];
           },
         },
-        paymentRequestService: {},
       },
+      quotes: {
+        mint: {
+          import: async (input: { quote: unknown }) => {
+            const { quote } = input;
+            const record = quote as Record<string, unknown>;
+            calls.importAttempt.push(String(record.quoteId));
+          },
+        },
+      },
+      paymentRequests: {},
       registerExtension: () => {},
     };
 
@@ -542,7 +527,7 @@ describe("NPC account sync mapping", () => {
 
     await account.sync();
 
-    expect(calls.importAttempt).toEqual(["q1"]);
-    expect(calls.setSince).toEqual([150]);
+    expect(calls.importAttempt).toEqual([]);
+    expect(calls.setSince).toEqual([]);
   });
 });

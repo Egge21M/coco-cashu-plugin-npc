@@ -1,7 +1,11 @@
+import type { BatchMintOperation } from "@cashu/coco-core";
+
 import type { NPCAccountRuntime } from "../src/accounts/NPCAccountRuntime";
 import { NPCPlugin } from "../src/plugins/NPCPlugin";
 import { MemorySinceStore } from "../src/sync/sinceStore";
 import type { Signer } from "../src/types";
+
+type MockBatchOperation = Pick<BatchMintOperation, "id" | "method" | "state">;
 
 /**
  * Creates a mock signer for testing
@@ -13,61 +17,35 @@ export function createMockSigner(): Signer {
 }
 
 /**
- * Creates mock services for testing
+ * Creates the consumer APIs used by the plugin
  */
-export function createMockServices() {
+export function createMockContext() {
   const calls = {
-    addMintByUrl: [] as string[],
+    addMint: [] as string[],
     importQuote: [] as { url: string; quote: unknown }[],
     prepareMintOperation: [] as { quoteId: string; amount: unknown }[],
     executeMintOperation: [] as string[],
   };
-  const eventHandlers = new Map<string, Set<(payload?: unknown) => void>>();
-  const eventBus = {
-    on: (event: string, handler: (payload?: unknown) => void) => {
-      let handlers = eventHandlers.get(event);
-      if (!handlers) {
-        handlers = new Set();
-        eventHandlers.set(event, handlers);
-      }
-      handlers.add(handler);
-
-      return () => {
-        handlers.delete(handler);
-        if (handlers.size === 0) {
-          eventHandlers.delete(event);
-        }
-      };
-    },
-    emit: async (event: string, payload?: unknown) => {
-      for (const handler of eventHandlers.get(event) ?? []) {
-        await handler(payload);
-      }
-    },
-    listenerCount: (event: string) => eventHandlers.get(event)?.size ?? 0,
-  };
-
-  const services = {
-    mintService: {
-      addMintByUrl: async (url: string) => {
-        calls.addMintByUrl.push(url);
+  const ctx = {
+    mint: {
+      addMint: async (url: string) => {
+        calls.addMint.push(url);
       },
     },
-    mintOperationService: {
-      getOperationByQuote: async () => undefined,
-      prepare: async (
-        quoteRef: { quoteId: string },
-        amount: unknown,
-      ) => {
-        calls.prepareMintOperation.push({
-          quoteId: quoteRef.quoteId,
-          amount,
-        });
-        return { id: `op-${quoteRef.quoteId}`, state: "pending" };
-      },
-      execute: async (operationId: string) => {
-        calls.executeMintOperation.push(operationId);
-        return { id: operationId, state: "finalized" };
+    ops: {
+      mint: {
+        batch: {
+          listByQuote: async (): Promise<MockBatchOperation[]> => [],
+        },
+        listByQuote: async () => [],
+        prepare: async ({ quote, amount }: { quote: { quoteId: string }; amount: unknown }) => {
+          calls.prepareMintOperation.push({ quoteId: quote.quoteId, amount });
+          return { id: `op-${quote.quoteId}`, state: "pending" };
+        },
+        execute: async (operationId: string) => {
+          calls.executeMintOperation.push(operationId);
+          return { id: operationId, state: "finalized" };
+        },
       },
     },
     quotes: {
@@ -80,25 +58,11 @@ export function createMockServices() {
         },
       },
     },
-    paymentRequestService: {},
-    eventBus,
+    paymentRequests: {},
+    registerExtension: () => {},
   };
 
-  return { calls, services };
-}
-
-/**
- * Creates a mock plugin context
- */
-export function createMockContext() {
-  const { calls, services } = createMockServices();
-  return {
-    calls,
-    ctx: {
-      services,
-      registerExtension: () => {},
-    },
-  };
+  return { calls, ctx };
 }
 
 export function getAccountRuntime(

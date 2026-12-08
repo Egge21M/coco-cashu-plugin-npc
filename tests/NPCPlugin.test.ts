@@ -25,11 +25,11 @@ describe("NPCPlugin (registry)", () => {
 
   it("registers the root extension on init", () => {
     const plugin = new NPCPlugin();
-    const { services } = createMockContext().ctx;
+    const { ctx } = createMockContext();
     let extension: unknown;
 
     plugin.onInit({
-      services,
+      ...ctx,
       registerExtension: (name: string, api: unknown) => {
         expect(name).toBe("npc");
         extension = api;
@@ -98,7 +98,7 @@ describe("NPCPlugin (interval)", () => {
         await runtimeInternal.runPromise;
       }
 
-      expect(calls.addMintByUrl).toEqual(["https://mint.a"]);
+      expect(calls.addMint).toEqual(["https://mint.a"]);
       expect(calls.importQuote.length).toBe(1);
       expect(await sinceStore.get()).toBe(10);
 
@@ -236,8 +236,8 @@ describe("NPCPlugin (websocket)", () => {
     }
   });
 
-  it("pauses and resumes websocket subscriptions from manager lifecycle events", async () => {
-    const { account, ctx, plugin, runtime } = await createReadyAccount({
+  it("stops and restarts websocket subscriptions with the account", async () => {
+    const { account, plugin, runtime } = await createReadyAccount({
       autoStart: false,
       useWebsocket: true,
     });
@@ -255,10 +255,6 @@ describe("NPCPlugin (websocket)", () => {
       },
     };
 
-    const eventBus = ctx.services.eventBus as {
-      emit(event: string, payload?: unknown): Promise<void>;
-    };
-
     account.start();
     expect(unsubscribeCalls).toEqual([0]);
     expect(account.getStatus()).toMatchObject({
@@ -266,15 +262,15 @@ describe("NPCPlugin (websocket)", () => {
       isWebSocketConnected: true,
     });
 
-    await eventBus.emit("subscriptions:paused");
+    await account.stop();
 
     expect(unsubscribeCalls).toEqual([1]);
     expect(account.getStatus()).toMatchObject({
-      isRunning: true,
+      isRunning: false,
       isWebSocketConnected: false,
     });
 
-    await eventBus.emit("subscriptions:resumed");
+    account.start();
 
     expect(unsubscribeCalls).toEqual([1, 0]);
     expect(account.getStatus()).toMatchObject({
@@ -286,8 +282,8 @@ describe("NPCPlugin (websocket)", () => {
     expect(unsubscribeCalls).toEqual([1, 1]);
   });
 
-  it("does not reconnect websocket subscriptions while manager subscriptions are paused", async () => {
-    const { account, ctx, runtime } = await createReadyAccount({
+  it("does not reconnect websocket subscriptions while the account is stopped", async () => {
+    const { account, runtime } = await createReadyAccount({
       autoStart: false,
       useWebsocket: true,
     });
@@ -310,22 +306,19 @@ describe("NPCPlugin (websocket)", () => {
       },
     };
 
-    const eventBus = ctx.services.eventBus as {
-      emit(event: string, payload?: unknown): Promise<void>;
-    };
     const t = stubTimeout();
 
     try {
       account.start();
       expect(subscriptions.length).toBe(1);
 
-      await eventBus.emit("subscriptions:paused");
+      await account.stop();
       subscriptions[0]?.onError?.("boom");
 
       expect(unsubscribeCalls).toEqual([1]);
       expect(t.timeouts.length).toBe(0);
 
-      await eventBus.emit("subscriptions:resumed");
+      account.start();
       expect(subscriptions.length).toBe(2);
     } finally {
       t.restore();

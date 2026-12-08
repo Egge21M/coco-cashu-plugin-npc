@@ -1,10 +1,6 @@
-import type { Plugin } from "@cashu/coco-core/plugin";
+import type { Plugin, PluginContext } from "@cashu/coco-core/plugin";
 
-import {
-  NPCAccountRuntime,
-  type NPCPluginContext,
-  npcRequiredServices,
-} from "../accounts/NPCAccountRuntime";
+import { NPCAccountRuntime } from "../accounts/NPCAccountRuntime";
 import { NPCAccountApi, NPCPluginApi } from "../PluginApi";
 import { MemorySinceStore, type SinceStore } from "../sync/sinceStore";
 import {
@@ -21,9 +17,6 @@ import {
 } from "../types";
 
 export type { NPCPluginOptions, NPCPluginStatus } from "../types";
-
-type RequiredServices = typeof npcRequiredServices;
-type Unsubscribe = () => void;
 
 interface NormalizedAccountConfig {
   id: string;
@@ -48,9 +41,8 @@ interface AccountEntry {
  * The plugin owns host-level registration while account runtimes own NPC
  * clients, signers, timers, websocket subscriptions, and quote sync state.
  */
-export class NPCPlugin implements Plugin<RequiredServices> {
+export class NPCPlugin implements Plugin {
   readonly name = "npc";
-  readonly required = npcRequiredServices;
 
   private readonly defaultBaseUrl?: string;
   private readonly accountStore?: NPCPluginOptions["accountStore"];
@@ -60,11 +52,10 @@ export class NPCPlugin implements Plugin<RequiredServices> {
   private readonly logger?: StructuredLogger;
   private readonly accounts = new Map<string, AccountEntry>();
 
-  private ctx?: NPCPluginContext;
+  private ctx?: PluginContext;
   private isReady = false;
   private isShuttingDown = false;
   private rootApi?: NPCPluginApi;
-  private lifecycleUnsubscribers: Unsubscribe[] = [];
 
   constructor(options?: NPCPluginOptions) {
     if (options?.defaultBaseUrl && !isValidUrl(options.defaultBaseUrl)) {
@@ -100,20 +91,16 @@ export class NPCPlugin implements Plugin<RequiredServices> {
     };
   }
 
-  onInit(ctx: NPCPluginContext): () => Promise<void> {
+  onInit(ctx: PluginContext): () => Promise<void> {
     this.ctx = ctx;
     this.rootApi = new NPCPluginApi(this);
     ctx.registerExtension("npc", this.rootApi);
-    this.subscribeToLifecycleEvents(ctx);
 
     for (const entry of this.accounts.values()) {
       entry.runtime.attachContext(ctx);
     }
 
-    return async () => {
-      this.unsubscribeFromLifecycleEvents();
-      await this.shutdown();
-    };
+    return () => this.shutdown();
   }
 
   onReady(): void {
@@ -173,7 +160,7 @@ export class NPCPlugin implements Plugin<RequiredServices> {
     const now = Date.now();
     const entry: AccountEntry = {
       runtime,
-      api: new NPCAccountApi(() => this.getPaymentRequestService(), runtime),
+      api: new NPCAccountApi(() => this.getPaymentRequests(), runtime),
       config,
       createdAt: now,
     };
@@ -220,7 +207,6 @@ export class NPCPlugin implements Plugin<RequiredServices> {
   }
 
   async shutdown(): Promise<void> {
-    this.unsubscribeFromLifecycleEvents();
     this.isShuttingDown = true;
     await Promise.all(
       Array.from(this.accounts.values()).map((entry) =>
@@ -286,51 +272,12 @@ export class NPCPlugin implements Plugin<RequiredServices> {
     return new MemorySinceStore(0);
   }
 
-  private subscribeToLifecycleEvents(ctx: NPCPluginContext): void {
-    this.unsubscribeFromLifecycleEvents();
-
-    const eventBus = ctx.services.eventBus;
-    if (!eventBus) return;
-
-    this.lifecycleUnsubscribers = [
-      eventBus.on("subscriptions:paused", () => {
-        this.pauseSubscriptions();
-      }),
-      eventBus.on("subscriptions:resumed", () => {
-        this.resumeSubscriptions();
-      }),
-    ];
-  }
-
-  private unsubscribeFromLifecycleEvents(): void {
-    const unsubscribers = this.lifecycleUnsubscribers;
-    this.lifecycleUnsubscribers = [];
-
-    for (const unsubscribe of unsubscribers) {
-      unsubscribe();
-    }
-  }
-
-  private pauseSubscriptions(): void {
-    for (const entry of this.accounts.values()) {
-      entry.runtime.pauseSubscriptions();
-    }
-  }
-
-  private resumeSubscriptions(): void {
-    if (this.isShuttingDown) return;
-
-    for (const entry of this.accounts.values()) {
-      entry.runtime.resumeSubscriptions();
-    }
-  }
-
-  private getPaymentRequestService(): NPCPluginContext["services"]["paymentRequestService"] {
-    const prService = this.ctx?.services.paymentRequestService;
-    if (!prService) {
+  private getPaymentRequests(): PluginContext["paymentRequests"] {
+    const paymentRequests = this.ctx?.paymentRequests;
+    if (!paymentRequests) {
       throw new Error("NPC plugin must be initialized before adding accounts");
     }
-    return prService;
+    return paymentRequests;
   }
 
   private createAccountRecord(
